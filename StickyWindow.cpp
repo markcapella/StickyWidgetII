@@ -91,8 +91,9 @@ StickyWindow::createX11Window() {
     }
 
     // Set the window title.
-    XSetStandardProperties(mDisplay, mX11Window,
-        APP_NAME, APP_NAME, None, nullptr, 0, nullptr);
+    char* APP_NAME_CHARPTR = strdup(APP_NAME);
+    XSetStandardProperties(mDisplay, mX11Window, APP_NAME_CHARPTR,
+        APP_NAME_CHARPTR, None, nullptr, 0, nullptr);
 
     // Set the window icon.
     const Atom ICON_ATOM = XInternAtom(mDisplay,
@@ -101,6 +102,19 @@ StickyWindow::createX11Window() {
         32, PropModeReplace, reinterpret_cast<unsigned char*>
         (mIconWrapper->getPngData().data()),
         mIconWrapper->getPngData().size());
+
+    // Set icon name strings.
+    XClassHint* classHint = XAllocClassHint();
+    if (classHint) {
+        classHint->res_class = APP_NAME_CHARPTR;
+        classHint->res_name = APP_NAME_CHARPTR;
+        XSetClassHint(mDisplay, mX11Window, classHint);
+        XFree(classHint);
+    }
+
+    XTextProperty iconProperty;
+    XStringListToTextProperty(&APP_NAME_CHARPTR, 1, &iconProperty);
+    XSetWMIconName(mDisplay, mX11Window, &iconProperty);
 
     // Filter events we care to see in event loop.
     XSelectInput(mDisplay, mX11Window, OBSERVABLE_EVENTS);
