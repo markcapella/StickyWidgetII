@@ -93,13 +93,13 @@ int main(int argc, char** argv) {
         return true;
     }
 
-    // Create window, show it, & run until done.
+    // Create window (shown), & run until done.
     StickyWindow* mStickyWindow = new StickyWindow();
-    mStickyWindow->show();
-    mStickyWindow->run();
+    if (mStickyWindow->getX11Window() != None) {
+        mStickyWindow->run();
+        delete mStickyWindow;
+    }
 
-    // When finished.
-    delete mStickyWindow;
     XCloseDisplay(mDisplay);
     return false;
 }

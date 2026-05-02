@@ -14,7 +14,7 @@ set(APP_NAME "StickyWidgetII")
 set(ORG_NAME "skyrmion.inc")
 set(APP_AUTHOR "Mark James Capella")
 
-set(APP_VERSION "26.04.25")
+set(APP_VERSION "26.05.02")
 set(APP_VERSION_SUFFIX "01")
 
 set(CMAKE_CXX_STANDARD 20)

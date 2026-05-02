@@ -6,13 +6,12 @@
  *
  */
 StickyWindow::StickyWindow() {
-    mDeleteMessage = XInternAtom(mDisplay,
-        "WM_DELETE_WINDOW", False);
-
     // Set font for layouts.
     mFont = XftFontOpenName(mDisplay, DefaultScreen(
         mDisplay), TIME_DISPLAY_FONT);
 
+    mDeleteMessage = XInternAtom(mDisplay,
+        "WM_DELETE_WINDOW", False);
     setX11Window(createX11Window());
 }
 
@@ -30,118 +29,10 @@ StickyWindow::~StickyWindow() {
 }
 
 /**
- * Create a new X11 window with appropriate decorations.
+ * This method returns StickyWindows internal x11 window.
  */
 Window
-StickyWindow::createX11Window() {
-    //cout << "StickyWidget::createX11Window() Starts." << endl;
-
-    // If Widget first time run, center position.
-    if (mSettingsHelper->getWindowXPos() == -1 &&
-        mSettingsHelper->getWindowYPos() == -1) {
-        mSettingsHelper->setWindowXPos((WidthOfScreen(
-            DefaultScreenOfDisplay(mDisplay)) -
-                mSettingsHelper->getWindowWidth()) / 2);
-        mSettingsHelper->setWindowYPos((HeightOfScreen(
-            DefaultScreenOfDisplay(mDisplay)) -
-                mSettingsHelper->getWindowHeight()) / 2);
-    }
-
-    // Get position accounting for window decoration sizes.
-    int POSITION_X = mSettingsHelper->getWindowXPos();
-    int POSITION_Y = mSettingsHelper->getWindowYPos();
-    if (mSettingsHelper->isWindowPinned()) {
-        POSITION_X -= mSettingsHelper->getCanvasXPos();
-        POSITION_Y -= mSettingsHelper->getCanvasYPos();
-    }
-
-    // Create window @ position & size.
-    XSetWindowAttributes wAttrs;
-    wAttrs.colormap = mColormap;
-    wAttrs.border_pixel = 0;
-    wAttrs.event_mask = OBSERVABLE_EVENTS;
-
-    mX11Window = XCreateWindow(mDisplay, RootWindow(mDisplay,
-        mVisualInfoStruct.screen), POSITION_X, POSITION_Y,
-        mSettingsHelper->getWindowWidth(),
-        mSettingsHelper->getWindowHeight(),
-        1, mVisualInfoStruct.depth, InputOutput,
-        mVisualInfoStruct.visual, CWColormap | CWEventMask |
-        CWBorderPixel, &wAttrs);
-
-    if (mX11Window == None) {
-        cout << endl << XCOLOR_RED << "StickyWindow: X11 failed "
-            "to create a StickyWidgetII window - Fatal." <<
-            XCOLOR_NORMAL << endl;
-        return mX11Window;
-    }
-
-    // Set window position hint & minimum size.
-    XSizeHints* hints = XAllocSizeHints();
-    if (hints) {
-        hints->flags = USPosition | PMinSize;
-        hints->x = POSITION_X;
-        hints->y = POSITION_Y;
-        hints->min_width = (int) mSettingsHelper->
-            getWindowMinimumWidth();
-        hints->min_height = (int) mSettingsHelper->
-            getWindowMinimumHeight();
-        XSetWMNormalHints(mDisplay, mX11Window, hints);
-        XFree(hints);
-    }
-
-    // Set the window title.
-    char* APP_NAME_CHARPTR = strdup(APP_NAME);
-    XSetStandardProperties(mDisplay, mX11Window, APP_NAME_CHARPTR,
-        APP_NAME_CHARPTR, None, nullptr, 0, nullptr);
-
-    // Set the window icon.
-    const Atom ICON_ATOM = XInternAtom(mDisplay,
-        "_NET_WM_ICON", False);
-    XChangeProperty(mDisplay, mX11Window, ICON_ATOM, XA_CARDINAL,
-        32, PropModeReplace, reinterpret_cast<unsigned char*>
-        (mIconWrapper->getPngData().data()),
-        mIconWrapper->getPngData().size());
-
-    // Set icon name strings.
-    XClassHint* classHint = XAllocClassHint();
-    if (classHint) {
-        classHint->res_class = APP_NAME_CHARPTR;
-        classHint->res_name = APP_NAME_CHARPTR;
-        XSetClassHint(mDisplay, mX11Window, classHint);
-        XFree(classHint);
-    }
-
-    XTextProperty iconProperty;
-    XStringListToTextProperty(&APP_NAME_CHARPTR, 1, &iconProperty);
-    XSetWMIconName(mDisplay, mX11Window, &iconProperty);
-
-    // Filter events we care to see in event loop.
-    XSelectInput(mDisplay, mX11Window, OBSERVABLE_EVENTS);
-    XSetWMProtocols(mDisplay, mX11Window, &mDeleteMessage, 1);
-
-    // Set window workspave & border state before showing.
-    const int WORKSPACE = mSettingsHelper->getWindowWorkspace();
-    //cout << "createX11Window() set INITIAL WINDOW to WS = " <<
-    //    WORKSPACE << "." << endl;
-    mXHelper->setWindowWorkspace(mX11Window, WORKSPACE);
-    mXHelper->setWindowBorderState(mX11Window,
-        mSettingsHelper->isWindowPinned());
-
-    // Tell WM to show window.
-    show();
-
-    // If the decorated window is shown, save the canvas
-    // offsets relative to window 0, 0 for later positioning.
-    if (mSettingsHelper->isWindowPinned()) {
-        const WinInfo* W = mXHelper->getWinInfoForWindow(mX11Window);
-        if (W) {
-            mSettingsHelper->setCanvasXPos(W->canvasOffset.x());
-            mSettingsHelper->setCanvasYPos(W->canvasOffset.y());
-        }
-    }
-
-    //cout << "StickyWidget::createX11Window() Finishes." << endl;
+StickyWindow::getX11Window() {
     return mX11Window;
 }
 
@@ -415,11 +306,152 @@ StickyWindow::run() {
 }
 
 /**
- * This method returns StickyWindows internal x11 window.
+ * Create a new X11 window with appropriate decorations.
  */
 Window
-StickyWindow::getX11Window() {
+StickyWindow::createX11Window() {
+    // If Widget first time run, center position.
+    if (mSettingsHelper->getWindowXPos() == -1 &&
+        mSettingsHelper->getWindowYPos() == -1) {
+        centerWindowOnFirstRun();
+    }
+
+    // Adjust position accounting for window decoration sizes.
+    if (mSettingsHelper->isWindowPinned() &&
+        mXHelper->getWindowManagerName() == "Xfwm4") {
+        adjustXfwm4WindowPosWhenPinned();
+    }
+
+    // Create window @ position & size.
+    XSetWindowAttributes wAttrs;
+    wAttrs.colormap = mColormap;
+    wAttrs.border_pixel = 0;
+    wAttrs.event_mask = OBSERVABLE_EVENTS;
+
+    mX11Window = XCreateWindow(mDisplay, RootWindow(mDisplay,
+        mVisualInfoStruct.screen), mSettingsHelper->getWindowXPos(),
+        mSettingsHelper->getWindowYPos(), mSettingsHelper->
+        getWindowWidth(), mSettingsHelper->getWindowHeight(),
+        1, mVisualInfoStruct.depth, InputOutput,
+        mVisualInfoStruct.visual, CWColormap | CWEventMask |
+        CWBorderPixel, &wAttrs);
+
+    if (mX11Window == None) {
+        cout << endl << XCOLOR_RED << "StickyWindow: X11 failed "
+            "to create a StickyWidgetII window - Fatal." <<
+            XCOLOR_NORMAL << endl << endl;
+        return mX11Window;
+    }
+
+    // Filter events we care to see in event loop.
+    XSelectInput(mDisplay, mX11Window, OBSERVABLE_EVENTS);
+    XSetWMProtocols(mDisplay, mX11Window, &mDeleteMessage, 1);
+
+    // Set window Size Hints, position & minimum size.
+    XSizeHints* hints = XAllocSizeHints();
+    if (hints) {
+        hints->flags = USPosition | PMinSize;
+        hints->x = mSettingsHelper->getWindowXPos();
+        hints->y = mSettingsHelper->getWindowYPos();
+        hints->min_width = (int) mSettingsHelper->
+            getWindowMinimumWidth();
+        hints->min_height = (int) mSettingsHelper->
+            getWindowMinimumHeight();
+        XSetWMNormalHints(mDisplay, mX11Window, hints);
+        XFree(hints);
+    }
+
+    // Set the window title.
+    char* APP_NAME_CHARPTR = strdup(APP_NAME);
+    XSetStandardProperties(mDisplay, mX11Window, APP_NAME_CHARPTR,
+        APP_NAME_CHARPTR, None, nullptr, 0, nullptr);
+
+    // Set the window icon.
+    const Atom ICON_ATOM = XInternAtom(mDisplay,
+        "_NET_WM_ICON", False);
+    XChangeProperty(mDisplay, mX11Window, ICON_ATOM, XA_CARDINAL,
+        32, PropModeReplace, reinterpret_cast<unsigned char*>
+        (mIconWrapper->getPngData().data()),
+        mIconWrapper->getPngData().size());
+
+    // Set icon name strings.
+    XClassHint* classHint = XAllocClassHint();
+    if (classHint) {
+        classHint->res_class = APP_NAME_CHARPTR;
+        classHint->res_name = APP_NAME_CHARPTR;
+        XSetClassHint(mDisplay, mX11Window, classHint);
+        XFree(classHint);
+    }
+    XTextProperty iconProperty;
+    XStringListToTextProperty(&APP_NAME_CHARPTR, 1, &iconProperty);
+    XSetWMIconName(mDisplay, mX11Window, &iconProperty);
+
+    // Set window workspave & border state before showing.
+    const int WORKSPACE = mSettingsHelper->getWindowWorkspace();
+    mXHelper->setWindowWorkspace(mX11Window, WORKSPACE);
+    mXHelper->setWindowBorderState(mX11Window,
+        mSettingsHelper->isWindowPinned());
+
+    show();
+
+    // If the decorated window is shown, save the canvas
+    // offsets relative to window 0, 0 for later positioning.
+    if (mSettingsHelper->isWindowPinned()) {
+        const WinInfo* W = mXHelper->getWinInfoForWindow(mX11Window);
+        if (W) {
+            mSettingsHelper->setCanvasXPos(W->canvasOffset.x());
+            mSettingsHelper->setCanvasYPos(W->canvasOffset.y());
+        }
+    }
+
     return mX11Window;
+}
+
+/**
+ * Determine centered position on screen for first
+ * time widget is run.
+ */
+void
+StickyWindow::centerWindowOnFirstRun() {
+    const int SCREEN_WIDTH = WidthOfScreen(
+        DefaultScreenOfDisplay(mDisplay));
+    const int SCREEN_HEIGHT = HeightOfScreen(
+        DefaultScreenOfDisplay(mDisplay));
+
+    mSettingsHelper->setWindowXPos((SCREEN_WIDTH -
+        mSettingsHelper->getWindowWidth()) / 2);
+    mSettingsHelper->setWindowYPos((SCREEN_HEIGHT -
+        mSettingsHelper->getWindowHeight()) / 2);
+/*
+    cout << "Screen Width  : [ " << SCREEN_WIDTH << " ]." << endl;
+    cout << "Screen Height : [ " << SCREEN_HEIGHT << " ]." << endl;
+    cout << "Window x / y  : [ " << mSettingsHelper->
+        getWindowXPos() << " , " << mSettingsHelper->
+        getWindowYPos() << " ]." << endl;
+    cout << "Window w / h  : [ " << mSettingsHelper->
+        getWindowWidth() << " ] , [ " << mSettingsHelper->
+        getWindowHeight() << " ]." << endl;
+*/
+}
+
+/**
+ * Adjust window positioning when unsticking window
+ * & using xfwm4 window manager.
+ */
+void
+StickyWindow::adjustXfwm4WindowPosWhenPinned() {
+    mSettingsHelper->setWindowXPos(mSettingsHelper->
+        getWindowXPos() - mSettingsHelper->getCanvasXPos());
+    mSettingsHelper->setWindowYPos(mSettingsHelper->
+        getWindowYPos() - mSettingsHelper->getCanvasYPos());
+/*
+    cout << "x / y Canvas Offset : [ " << mSettingsHelper->
+        getCanvasXPos() << " , " << mSettingsHelper->
+        getCanvasYPos() << " ]." << endl;
+    cout << "x / y Parent Pos    : [ " << mSettingsHelper->
+        getWindowXPos() << " , " << mSettingsHelper->
+            getWindowYPos() << " ]." << endl;
+*/
 }
 
 /**
@@ -435,21 +467,23 @@ StickyWindow::setX11Window(const Window window) {
  */
 bool
 StickyWindow::handleX11EventQueue() {
-    // XFlush(mDisplay);
-
     XEvent event;
+
     while (XPending(mDisplay)) {
         XNextEvent(mDisplay, &event);
 
-        // Process ClientMsg Close event.
+        // const XAnyEvent* EVENT = (XAnyEvent*) &event;
+        // mXHelper->debugXAnyEvent(EVENT);
+
+        // Type = 33; ClientMsg Close event.
         if (event.type == ClientMessage) {
             if (event.xclient.data.l[0] == mDeleteMessage) {
-                return true; // Close requested.
+                return true;
             }
             continue;
         }
 
-        // Call our handler for workspace property change.
+        // Type = 28; Workspace property change.
         if (event.type == PropertyNotify) {
             onPropertyNotify(event.xproperty);
             continue;
@@ -469,15 +503,6 @@ StickyWindow::handleX11EventQueue() {
                 0, 0, &posX, &posY, &unused);
             resize(posX, posY, event.xconfigure.width,
                 event.xconfigure.height);
-            continue;
-        }
-
-        // Type = 3, 17, 18, 19, 21.
-        if (event.type == KeyRelease || event.type == DestroyNotify ||
-            event.type == UnmapNotify || event.type == MapNotify ||
-            event.type == ReparentNotify) {
-            // const XAnyEvent* EVENT = (XAnyEvent*) &event;
-            // mXHelper->debugXAnyEvent(EVENT);
             continue;
         }
     }
@@ -616,17 +641,13 @@ StickyWindow::getStringPixelHeight(const QString textString) {
  */
 void
 StickyWindow::onPropertyNotify(const XPropertyEvent& event) {
-    // If user changes workspace of window via gui panel.
     char* atomName = XGetAtomName(event.display, event.atom);
-    if (string(atomName) == "_NET_WM_DESKTOP") {
-        const int WORKSPACE = mXHelper->
-            getWindowWorkspace(mX11Window);
-        mSettingsHelper->setWindowWorkspace(WORKSPACE);
-        //cout << "StickyWindow::onPropertyNotify() saves CHANGED "
-        //    "PROPERTY WORKSPACE = " << WORKSPACE << "." << endl;
+    if (string(atomName) != "_NET_WM_DESKTOP") {
+        XFree(atomName);
+        return;
     }
 
-    //cout << "StickyWindow::onPropertyNotify(): " << 
-    //    string(atomName) <<         "." << endl;
-    XFree(atomName);
+    // If user changes workspace of window via gui panel.
+    mSettingsHelper->setWindowWorkspace(mXHelper->
+        getWindowWorkspace(mX11Window));
 }

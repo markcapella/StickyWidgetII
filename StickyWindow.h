@@ -45,9 +45,9 @@ class StickyWindow {
         ~StickyWindow();
 
         /**
-         * Create a new X11 window with appropriate decorations.
+         * This method returns StickyWindows internal x11 window.
          */
-        Window createX11Window();
+        Window getX11Window();
 
         /**
          * Overriden show() method ensures we stay on bottom
@@ -127,9 +127,21 @@ class StickyWindow {
         Atom mDeleteMessage { };
 
         /**
-         * This method returns StickyWindows internal x11 window.
+         * Create a new X11 window with appropriate decorations.
          */
-        Window getX11Window();
+        Window createX11Window();
+
+        /**
+         * Determine centered position on screen for first
+         * time widget is run.
+         */
+        void centerWindowOnFirstRun();
+
+        /**
+         * Adjust window positioning when unsticking window
+         * & using xfwm4 window manager.
+         */
+        void adjustXfwm4WindowPosWhenPinned();
 
         /**
          * This method sets StickyWindows internal x11 window.

@@ -5,7 +5,14 @@
  * XHelper provides common X related methods.
  *
  */
-XHelper::XHelper() { }
+XHelper::XHelper() {
+    mAtomDMSupportsWMCheck = XInternAtom(mDisplay,
+        "_NET_SUPPORTING_WM_CHECK", False);
+    mAtomGetWMName = XInternAtom(mDisplay,
+        "_NET_WM_NAME", False);
+    mAtomGetUTF8String = XInternAtom(mDisplay,
+        "UTF8_STRING", False);
+ }
 
 /**
  * This method traps and handles X11 errors.
@@ -28,6 +35,105 @@ XHelper::handleX11ErrorEvent(Display* display,
     printf("%sStickyWidget: handleX11ErrorEvent() %s.%s\n",
         XCOLOR_RED, msg, XCOLOR_NORMAL);
     return 1;
+}
+
+/**
+ * This method returns the Window Managers name.
+ */
+string
+XHelper::getWindowManagerName() {
+    if (!canDisplayReportWMName()) {
+        return "";
+    }
+
+    const Window ROOT_WINDOW = getRootWindowFromDisplay();
+    if (!ROOT_WINDOW) {
+        return "";
+    }
+
+    const string WM_NAME = getWMNameFromRootWindow(
+        ROOT_WINDOW);
+    return WM_NAME == "GNOME Shell" ?
+        "Gnome Shell (Mutter)" : WM_NAME;
+}
+
+/**
+ * Helper method to check if the DM can report
+ * information about the WM.
+ */
+bool
+XHelper::canDisplayReportWMName() {
+    return mAtomDMSupportsWMCheck && mAtomGetWMName &&
+        mAtomGetUTF8String;
+}
+
+/**
+ * Helper method to get the Root Window of the DM.
+ */
+Window
+XHelper::getRootWindowFromDisplay() {
+    Atom resultType;
+    int resultFormat;
+    unsigned long resultCount;
+    unsigned long unused;
+
+    unsigned char* resultWindowPtr = nullptr;
+    if (XGetWindowProperty(mDisplay, DefaultRootWindow(mDisplay),
+        mAtomDMSupportsWMCheck, 0, 1, False, XA_WINDOW,
+        &resultType, &resultFormat, &resultCount,
+        &unused, &resultWindowPtr) == Success) {
+
+        if (resultWindowPtr != nullptr) {
+            if (resultType == XA_WINDOW &&
+                resultFormat == 32 && resultCount == 1) {
+                const Window ROOT_WINDOW = *reinterpret_cast
+                    <Window*> (resultWindowPtr);
+                XFree(resultWindowPtr);
+                resultWindowPtr = nullptr;
+                return ROOT_WINDOW;
+            }
+            XFree(resultWindowPtr);
+            resultWindowPtr = nullptr;
+        }
+    }
+
+    return None;
+}
+
+/**
+ * Helper method to get the WM Name from the
+ * DM's Root Window.
+ */
+string
+XHelper::getWMNameFromRootWindow(const Window rootWindow) {
+    if (rootWindow == None) {
+        return "";
+    }
+
+    Atom resultType;
+    int resultFormat;
+    unsigned long resultCount;
+    unsigned long unused;
+
+    unsigned char* resultWindowPtr = nullptr;
+    if (XGetWindowProperty(mDisplay, rootWindow,
+        mAtomGetWMName, 0, 1024, False, mAtomGetUTF8String,
+        &resultType, &resultFormat, &resultCount,
+        &unused, &resultWindowPtr) == Success) {
+
+        if (resultWindowPtr != nullptr) {
+            if (resultType == mAtomGetUTF8String ||
+                resultType == XA_STRING) {
+                const string WM_NAME(reinterpret_cast
+                    <char*> (resultWindowPtr), resultCount);
+                XFree(resultWindowPtr);
+                resultWindowPtr = nullptr;
+                return WM_NAME;
+            }
+        }
+    }
+
+    return "";
 }
 
 /**
@@ -720,13 +826,228 @@ XHelper::logWinInfo(const WinInfo* winInfo) {
 }
 
 /**
+ * This method drains & debugs pending display events.
+ */
+void
+XHelper::debugX11EventQueue() {
+    XFlush(mDisplay);
+    XEvent event;
+    while (XPending(mDisplay)) {
+        XNextEvent(mDisplay, &event);
+        const XAnyEvent* EVENT = (XAnyEvent*) &event;
+        debugXAnyEvent(EVENT);
+    }
+}
+/**
  * Helper method to debug XAnyEvent.
  */
 void
 XHelper::debugXAnyEvent(const XAnyEvent* event) {
-    printf("XAnyEvent Window: 0x%08lx  Display: %p"
-        "   Type: %d  serial: %lu  send_event: %d.\n",
-        event->window, event->display,
-        event->type, event->serial, event->send_event);
-    printf("\n");
+    const string THIS_SERIAL = string(format("{:09d}",
+        event->serial));
+    mEventSerialString = THIS_SERIAL == mPrevEventSerialString ?
+        "     " : THIS_SERIAL;
+    mPrevEventSerialString = THIS_SERIAL;
+
+    // Type = 3; KeyRelease.
+    if (event->type == KeyRelease) {
+        debugXKeyEvent((const XKeyEvent*) event);
+        return;
+    }
+
+    // Type = 12; Expose.
+    if (event->type == Expose) {
+        debugXExposeEvent((const XExposeEvent*) event);
+        return;
+    }
+
+    // Type = 17; DestroyNotify.
+    if (event->type == DestroyNotify) {
+        debugXDestroyWindowEvent((const XDestroyWindowEvent*)
+            event);
+        return;
+    }
+
+    // Type = 18; UnmapNotify.
+    if (event->type == UnmapNotify) {
+        debugXUnmapEvent((const XUnmapEvent*) event);
+        return;
+    }
+
+    // Type = 19; MapNotify.
+    if (event->type == MapNotify) {
+        debugXMapEvent((const XMapEvent*) event);
+        return;
+    }
+
+    // Type = 21; ReparentNotify.
+    if (event->type == ReparentNotify) {
+        debugXReparentEvent((const XReparentEvent*) event);
+        return;
+    }
+
+    // Type = 22; ConfigureNotify.
+    if (event->type == ConfigureNotify) {
+        debugXConfigureEvent((const XConfigureEvent*) event);
+        return;
+    }
+
+    // Type = 28; PropertyNotify.
+    if (event->type == PropertyNotify) {
+        debugXPropertyEvent((const XPropertyEvent*) event);
+        return;
+    }
+
+    // Type = 33; ClientMessage.
+    if (event->type == ClientMessage) {
+        debugXClientMessageEvent((const XClientMessageEvent*)
+            event);
+        return;
+    }
+
+    // Type = 6; MotionNotify, ignore - too many.
+    if (event->type == MotionNotify) {
+        return;
+    }
+
+    printf("XAnyEvent            W : 0x%08lx"
+        " %9s  %05d"
+        "  Type: %02d                    "
+        "                  ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event, event->type,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XKeyEvent.
+ */
+void
+XHelper::debugXKeyEvent(const XKeyEvent* event) {
+    printf("XKeyEvent            W : 0x%08lx"
+        " %9s  %05d"
+        "  @ %05d x %05d"
+        "                               ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        event->x, event->y,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XExposeEvent.
+ */
+void
+XHelper::debugXExposeEvent(const XExposeEvent* event) {
+    printf("XExposeEvent         W : 0x%08lx"
+        " %9s  %05d"
+        "  %05d x %05d - %05d x %05d  count: %03d     ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        event->x, event->y, event->width, event->height,
+        event->count, XPending(event->display));
+}
+
+/**
+ * Helper method to debug XDestroyWindowEvent.
+ */
+void
+XHelper::debugXDestroyWindowEvent(const XDestroyWindowEvent*
+    event) {
+    printf("XDestroyWindowEvent  W : 0x%08lx"
+        " %9s  %05d"
+        "                                                ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XUnmapEvent.
+ */
+void
+XHelper::debugXUnmapEvent(const XUnmapEvent* event) {
+    printf("XUnmapEvent          W : 0x%08lx"
+        " %9s  %05d"
+        "                                                ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XMapEvent.
+ */
+void
+XHelper::debugXMapEvent(const XMapEvent* event) {
+    printf("XMapEvent            W : 0x%08lx"
+        " %9s  %05d"
+        "                                                ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XReparentEvent.
+ */
+void
+XHelper::debugXReparentEvent(const XReparentEvent* event) {
+    printf("XReparentEvent       W : 0x%08lx"
+        " %9s  %05d"
+        "  %05d x %05d"
+        "                                 ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        event->x, event->y,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XConfigureEvent.
+ */
+void
+XHelper::debugXConfigureEvent(const XConfigureEvent* event) {
+    int posX; int posY; Window unused;
+    XTranslateCoordinates(mDisplay, event->window,
+        RootWindow(mDisplay, DefaultScreen(mDisplay)),
+        0, 0, &posX, &posY, &unused);
+
+    printf("XConfigureEvent      W : 0x%08lx"
+        " %9s  %05d"
+        "  %05d x %05d - %05d x %05d"
+        "                 ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        posX, posY, event->width, event->height,
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XPropertyEvent.
+ */
+void
+XHelper::debugXPropertyEvent(const XPropertyEvent* event) {
+    printf("XPropertyEvent       W : 0x%08lx"
+        " %9s  %05d"
+        "  [ %-35s ]"
+        "       ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        XGetAtomName(event->display, event->atom),
+        XPending(event->display));
+}
+
+/**
+ * Helper method to debug XClientMessageEvent.
+ */
+void
+XHelper::debugXClientMessageEvent(const XClientMessageEvent*
+    event) {
+    printf("XClientMessageEvent  W : 0x%08lx"
+        " %9s  %05d"
+        "                                                ... %d.\n",
+        event->window,
+        mEventSerialString.c_str(), event->send_event,
+        XPending(event->display));
 }

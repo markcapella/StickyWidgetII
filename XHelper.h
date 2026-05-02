@@ -19,6 +19,29 @@ class XHelper {
             XErrorEvent* event);
 
         /**
+         * This method returns the Window Managers name.
+         */
+        string getWindowManagerName();
+
+        /**
+         * Helper method to check if the DM can report
+         * information about the WM.
+         */
+        bool canDisplayReportWMName();
+
+
+        /**
+         * Helper method to get the Root Window of the DM.
+         */
+        Window getRootWindowFromDisplay();
+
+        /**
+         * Helper method to get the WM Name from the
+         * DM's Root Window.
+         */
+        string getWMNameFromRootWindow(const Window rootWindow);
+
+        /**
          * This method determines if a compositor is running.
          */
         bool isACompositorRunning();
@@ -179,10 +202,36 @@ class XHelper {
         void logWinInfo(const WinInfo* winInfo);
 
         /**
+         * This method drains & debugs pending display events.
+         */
+        void debugX11EventQueue();
+
+        /**
          * Helper method to debug XAnyEvent.
          */
         void debugXAnyEvent(const XAnyEvent* event);
 
+        /**
+         * Helper methods to debug XEvents.
+         */
+        void debugXKeyEvent(const XKeyEvent* event);
+        void debugXExposeEvent(const XExposeEvent* event);
+        void debugXDestroyWindowEvent(const XDestroyWindowEvent*
+            event);
+        void debugXUnmapEvent(const XUnmapEvent* event);
+        void debugXMapEvent(const XMapEvent* event);
+        void debugXReparentEvent(const XReparentEvent* event);
+        void debugXConfigureEvent(const XConfigureEvent* event);
+        void debugXPropertyEvent(const XPropertyEvent* event);
+        void debugXClientMessageEvent(const XClientMessageEvent*
+            event);
+
     private:
         // Members.
+        string mPrevEventSerialString = "";
+        string mEventSerialString = "         ";
+
+        Atom mAtomDMSupportsWMCheck { };
+        Atom mAtomGetWMName { };
+        Atom mAtomGetUTF8String { };
 };
